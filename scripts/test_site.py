@@ -137,6 +137,65 @@ def check_interactions(page):
     assert fixed() == baseline
 
 
+def check_polish(page):
+    assert page.title() == 'College Town Housing Market Analysis'
+    words = ' '.join(page.locator('#story p').all_inner_texts()).split()
+    assert 150 <= len(words) <= 300
+    assert 'Placeholder' in page.inner_text('#reflection')
+    for condition in ['1', valid]:
+        prices = values('sale_price', condition)
+        athens = values('sale_price', condition+" and city='Athens'")
+        for group in [prices, athens]:
+            assert money(mean(group)) in page.inner_text('#story')
+            assert money(median(group)) in page.inner_text('#story')
+    expected = [
+        ['Davis, CA', '$889,000'],
+        ['Athens, GA', '32.805%', '$81,510,000', '$491,376.90', '$462,575.39', '$370,000'],
+        ['Athens, GA falls 2', 'Madison, WI rises 1', 'State College, PA rises 1'],
+        ['Illinois', '7.551%', 'Davis', '-1.667%', 'Chapel Hill', '-4.631%'],
+        ['Illinois', 'Michigan', 'Virginia', 'Wisconsin', '7 days', 'Georgia', '27 days'],
+        ['Illinois', '1.930%', 'Purdue', '0.630%'],
+        ['Champaign, IL', '$215,000'],
+        ['Ann Arbor', 'Carrboro', 'Champaign', 'Charlottesville', 'Madison', '7 days'],
+        ['June', '130 sales'],
+        ['3.8 miles', '3,169 sales']
+    ]
+    for i, parts in enumerate(expected, 1):
+        answer = page.inner_text(f'#q{i} .answer')
+        assert all(part in answer for part in parts), answer
+    for width in [1366, 390]:
+        page.set_viewport_size({'width': width, 'height': 850})
+        for i in range(1, 11):
+            chart = page.locator(f'#q{i} figure')
+            assert chart.locator('figcaption small').inner_text()
+            first = chart.locator('.row').first
+            first.evaluate('r=>r.scrollIntoView({block:"center"})')
+            page.mouse.move(1, 1)
+            first.hover()
+            tip = page.locator('#chart-tip')
+            assert tip.is_visible() and first.locator('b').inner_text() in tip.inner_text(), (width,i,tip.text_content())
+            first.press('ArrowDown')
+            assert chart.locator('.row').nth(1).evaluate('r=>r===document.activeElement')
+            assert tip.is_visible()
+            rect = tip.bounding_box()
+            assert rect['x'] >= 0 and rect['x'] + rect['width'] <= width
+            page.keyboard.press('Escape')
+            assert not tip.is_visible()
+        page.click('#theme')
+    for width in [320, 360, 390, 768, 951, 1024, 1440]:
+        page.set_viewport_size({'width': width, 'height': 850})
+        assert page.evaluate('document.body.scrollWidth') <= width
+        assert page.evaluate('''Array.from(document.querySelectorAll(
+            ".row span,.row b,figcaption,.metrics strong,#stats strong,.choice span"
+        )).every(e=>e.scrollWidth<=e.clientWidth+1)'''), width
+    page.route('**/*.csv', lambda route: route.abort(), times=1)
+    page.reload()
+    page.wait_for_selector('#retry', timeout=5000)
+    page.click('#retry')
+    page.wait_for_selector('#q10')
+    assert page.locator('#loading').is_hidden()
+
+
 def check(page):
     page.wait_for_selector('#q10')
     assert '35,371' in page.inner_text('#stats')
@@ -154,6 +213,7 @@ def check(page):
         for ranking, group in zip(ranks, (a, b)):
             ranking[city] = mean(group)
         assert money(median(b)) in row(1, city)
+        assert f'{100*(mean(a)-median(a))/median(a):.3f}%' in row(2, city)
         assert all(money(x) in row(2, city) for x in (mean(a), median(a)))
         for i, group, result in [
             (7, values('sale_price', scope+' and beds=3', city), money),
@@ -226,6 +286,7 @@ if __name__ == '__main__':
             browser = engine.chromium.launch(executable_path=which('chromium'))
             tab = browser.new_page()
             tab.goto(f'http://127.0.0.1:{server.server_port}')
+            check_polish(tab)
             check(tab)
             tab.goto(tab.url.split('?')[0])
             tab.wait_for_selector('#q10')

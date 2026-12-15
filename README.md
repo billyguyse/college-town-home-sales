@@ -17,3 +17,11 @@ College-town home sales dataset, version 1.0 (2026). University of Illinois-Delo
 Static HTML, CSS and JavaScript with D3, TopoJSON Client, US Atlas state boundaries and Inter, bundled with licenses in assets. Developed with OpenAI Codex. GitHub Pages publishes the repository root on pushes to main. No build step.
 
 Run python scripts/test_site.py with Python Playwright and Chromium available to check the website against the original SQLite copy.
+
+## Reading and checking the analysis
+
+Q1–Q6 stay fixed. Q7–Q10 use their own inputs. Explore filters, including the basement setting and inclusive distance limits, are saved in the URL alongside the city comparison and question settings. Reset affects Explore only. Within a chart, use arrow keys to move between values and Escape to dismiss details.
+
+P1 compares the raw and screened distributions. P2 is reserved for the student’s 150–300 word personal reflection. The page title is **College Town Housing Market Analysis**.
+
+The regression suite uses a temporary local HTTP server and a read-only SQLite connection. It checks price and date rules, tied results, alternative inputs, the shared URL, keyboard controls and responsive layouts.
