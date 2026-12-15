@@ -67,6 +67,14 @@ def check(page):
         assert str(n) in label
     miles = values('miles_to_campus', valid+" and university='Purdue University' and beds>=3 and sale_price<=400000")
     assert f'{median(miles)} miles across {len(miles):,}' in page.inner_text('#q10')
+    assert page.locator('nav .current').inner_text() == 'Explore'
+    assert page.locator('#questions figcaption').count() == 10
+    for i, expected in enumerate([1, 1, 1, 1, 4, 1, 1, 5, 1, 1], 1):
+        assert page.locator(f'#q{i} .leader').count() == expected
+    page.locator('#q2 .leader').hover()
+    assert 'Athens, GA' in page.inner_text('#chart-tip')
+    page.keyboard.press('Escape')
+    assert page.locator('#chart-tip').is_hidden()
     fixed = page.inner_text('#q1')
     page.select_option('#exact', '34')
     page.fill('#floor', '0')

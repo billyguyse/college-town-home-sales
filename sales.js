@@ -360,7 +360,8 @@ function build(raw, atlas) {
   };
   const day = (x) => x + " days",
     count = (x) => fmt(x) + " sales";
-  function chart(a, unit, type = "bar") {
+  function chart(a, unit, type = "bar", lowest = false) {
+    const best = (lowest ? d3.min : d3.max)(a, (r) => r[1]);
     const max = d3.max(a, (r) => (r[1] == null ? 0 : Math.abs(r[1]))) || 1;
     return (
       '<div class="' +
@@ -369,13 +370,31 @@ function build(raw, atlas) {
       a
         .map(
           ([k, v, n]) =>
-            `<div class="row"><span>${k}</span><div class="track"><i class="${v < 0 ? "negative" : ""}" style="--size:${v == null ? 0 : (100 * Math.abs(v)) / max}%"></i></div><b>${v == null ? "—" : unit(v)}</b>${n == null ? "" : "<span>" + n + "</span>"}</div>`,
+            `<div class="row${v != null && v === best ? " leader" : ""}"><span>${k}</span><div class="track"><i class="${v < 0 ? "negative" : ""}" style="--size:${v == null ? 0 : (100 * Math.abs(v)) / max}%"></i></div><b>${v == null ? "—" : unit(v)}</b>${n == null ? "" : "<span>" + n + "</span>"}</div>`,
         )
         .join("") +
       "</div>"
     );
   }
   const desc = (a) => a.sort((x, y) => y[1] - x[1]);
+  const captions = [
+    null,
+    ["Median sale price", "City", "Price (USD)", "Highest price"],
+    ["Mean premium over median", "City", "Gap (%)", "Largest gap"],
+    ["Mean sale price rankings", "City", "Rank · all → valid", "First place"],
+    ["Median price change · 2024–2025", "Campus", "Change (%)", "Largest gain"],
+    ["Time from listing to contract", "Campus", "Median days", "Fastest"],
+    ["Annual tax burden", "Campus", "Tax / sale price (%)", "Highest burden"],
+    [
+      "Median price by bedroom selection",
+      "City",
+      "Price (USD)",
+      "Lowest price",
+    ],
+    ["Time to contract within budget", "City", "Median days", "Fastest"],
+    ["Monthly closings", "Month", "Sales", "Most sales"],
+    ["Sales by distance to campus", "Distance (mi)", "Sales", "Most sales"],
+  ];
   function question(i, title, controls, answer) {
     el("jump").insertAdjacentHTML("beforeend", `<a href="#q${i}">Q${i}</a>`);
     const box = document.createElement("article");
@@ -385,7 +404,33 @@ function build(raw, atlas) {
     box.innerHTML = `<h3><em>Q${i}</em> ${title}</h3><div class="controls grid">${controls}</div><div aria-live="polite"></div>`;
     bind(box, () => {
       const [text, plot = ""] = answer();
-      box.lastChild.innerHTML = '<p class="answer">' + text + "</p>" + plot;
+      const [heading, category, metric, key] = captions[i];
+      const result = box.lastChild;
+      result.innerHTML = '<p class="answer">' + text + "</p>";
+      if (!plot) return;
+      result.insertAdjacentHTML(
+        "beforeend",
+        `<figure><figcaption>${heading}<small>${category} · ${metric}</small></figcaption>${plot}</figure>`,
+      );
+      const leader = result.querySelector(".leader");
+      if (leader)
+        result
+          .querySelector("figcaption")
+          .insertAdjacentHTML("beforeend", `<span>${key}</span>`);
+      result.querySelectorAll(".row").forEach((row) => {
+        row.tabIndex = 0;
+        const detail = row.querySelector("span:last-child")?.textContent;
+        const tip = [
+          row.firstChild.textContent,
+          metric + " · " + row.querySelector("b").textContent,
+          detail,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        row.setAttribute("aria-label", tip);
+        row.onfocus = row.onmouseenter = row.onclick = () => showTip(row, tip);
+        row.onblur = row.onmouseleave = hideTip;
+      });
     });
   }
   const citiesBy = (a, fn) =>
@@ -448,7 +493,7 @@ function build(raw, atlas) {
         shifts
           .map(
             ([c, r, s]) =>
-              `<div class="row"><span>${c}</span><svg viewBox="0 0 200 20"><line x1="${r * 10}" y1="5" x2="${s * 10}" y2="15" stroke="currentColor" stroke-width="2"/><circle cx="${r * 10}" cy="5" r="4"/><circle cx="${s * 10}" cy="15" r="4" fill="var(--accent)"/></svg><b>#${r} → #${s}</b></div>`,
+              `<div class="row${r === 1 || s === 1 ? " leader" : ""}"><span>${c}</span><svg viewBox="0 0 200 20"><line x1="${r * 10}" y1="5" x2="${s * 10}" y2="15" stroke="currentColor" stroke-width="2"/><circle cx="${r * 10}" cy="5" r="4"/><circle cx="${s * 10}" cy="15" r="4" fill="currentColor"/></svg><b>#${r} → #${s}</b></div>`,
           )
           .join(""),
     ],
@@ -479,7 +524,7 @@ function build(raw, atlas) {
       extreme(speed, day, true) +
       ". Slowest · " +
       extreme(speed, day),
-    chart(speed, day),
+    chart(speed, day, "bar", true),
   ]);
   const tax = desc(
     areas.map(([u, a]) => {
@@ -503,7 +548,10 @@ function build(raw, atlas) {
         rows.filter((r) => r.b === +val("exact")),
         med,
       );
-      return ["Lowest median · " + extreme(a, money, true), chart(a, money)];
+      return [
+        "Lowest median · " + extreme(a, money, true),
+        chart(a, money, "bar", true),
+      ];
     },
   );
   question(
@@ -524,7 +572,7 @@ function build(raw, atlas) {
         "Fastest median · " +
           extreme(a, day, true) +
           ". Counts require both dates.",
-        chart(a, day),
+        chart(a, day, "bar", true),
       ];
     },
   );
@@ -588,8 +636,60 @@ function build(raw, atlas) {
    .join("")}</table>
  <p>Athens illustrates why this matters for buyers comparing markets. Its highest recorded sale alone is ${money(peak)}. With every price included, Athens ranks #${before.get(gaps[0][0])} by mean price, ahead of Madison and State College. After screening, Athens slips to #${after.get(gaps[0][0])}, behind both. The unchanged Athens median gives a more stable picture of what a typical buyer paid. The data cannot establish whether the largest sale was a recording error or an unusual transaction.</p>
  <p>Timing comparisons have a different limitation. Of ${fmt(rows.length)} valid sales, only ${fmt(rows.filter((r) => r.d != null).length)} have both dates needed to measure time on market. Off-market transactions and new construction can lack listing dates. Counting those blanks as immediate contracts would make cities with more missing records look faster. Compare the qualifying counts alongside the medians before drawing conclusions about demand.</p>`;
+  // Keep native select interactions while allowing the visible label to wrap.
+  document.querySelectorAll("select").forEach((select) => {
+    const field = document.createElement("span");
+    field.className = "choice";
+    const label = document.createElement("span");
+    label.setAttribute("aria-hidden", "true");
+    select.before(field);
+    field.append(select, label);
+    const sync = () => (label.textContent = select.value);
+    sync();
+    document.addEventListener("input", sync);
+    document.addEventListener("click", sync);
+  });
+  markSection();
   if (location.hash) el(location.hash.slice(1))?.scrollIntoView();
 }
+const tooltip = document.createElement("div");
+tooltip.id = "chart-tip";
+tooltip.hidden = true;
+document.body.append(tooltip);
+function hideTip() {
+  tooltip.hidden = true;
+}
+function showTip(row, text) {
+  tooltip.textContent = text;
+  tooltip.hidden = false;
+  const rect = row.getBoundingClientRect();
+  tooltip.style.left =
+    Math.max(
+      8,
+      Math.min(
+        innerWidth - tooltip.offsetWidth - 8,
+        rect.left + rect.width / 2 - tooltip.offsetWidth / 2,
+      ),
+    ) + "px";
+  tooltip.style.top =
+    (rect.top > tooltip.offsetHeight + 10
+      ? rect.top - tooltip.offsetHeight - 6
+      : rect.bottom + 6) + "px";
+}
+window.addEventListener("scroll", hideTip);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hideTip();
+});
+document.addEventListener("pointerdown", hideTip);
+const nav = document.querySelectorAll("nav a");
+function markSection() {
+  const active =
+    Array.from(nav)
+      .filter((a) => el(a.hash.slice(1)).getBoundingClientRect().top <= 130)
+      .pop() || nav[0];
+  nav.forEach((a) => a.classList.toggle("current", a === active));
+}
+window.addEventListener("scroll", markSection);
 el("theme").onclick = () => {
   const dark = document.body.classList.toggle("dark");
   el("theme").textContent = dark ? "☀" : "☾";
