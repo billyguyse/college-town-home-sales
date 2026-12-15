@@ -173,7 +173,16 @@ function build(raw, atlas) {
         [0, 1].map((i) => d3.mean(a, (r) => centers.get(r.c)[i])),
       );
     const pin = document.createElement("button");
-    pin.title = u;
+    const group = a.filter(valid);
+    const description =
+      u +
+      "\n" +
+      fmt(group.length) +
+      " valid sales · " +
+      money(med(group)) +
+      " median\nSelect to toggle campus";
+    pin.onfocus = pin.onmouseenter = () => showTip(pin, description);
+    pin.onblur = pin.onmouseleave = hideTip;
     pin.setAttribute("aria-label", u);
     // Offset nearby controls while preserving their geographic anchors.
     const dx =
@@ -193,10 +202,62 @@ function build(raw, atlas) {
         .attr("stroke-width", 3);
     pin.style.left = (x + dx) / 8 + "%";
     pin.style.top = y / 4.55 + "%";
-    pin.onclick = () => choose(val("uni") === u ? "Any" : u);
+    pin.onclick = () => {
+      hideTip();
+      choose(pin.getAttribute("aria-pressed") === "true" ? "Any" : u);
+    };
     el("map").append(pin);
     return pin;
   });
+  const defaults = new Map(
+    Array.from(
+      el("filters").querySelectorAll("select,input[type=number]"),
+      (field) => [field, field.value],
+    ),
+  );
+  function showFilters() {
+    const active = el("active");
+    active.replaceChildren();
+    for (const [field, initial] of defaults) {
+      if (field.value === initial) continue;
+      const chip = document.createElement("button");
+      const label = field.labels[0].firstChild.textContent;
+      chip.textContent = label + " · " + (field.value || "Missing") + " ×";
+      chip.setAttribute("aria-label", "Remove " + label + " filter");
+      chip.onclick = () => {
+        field.value = initial;
+        explore();
+        save();
+        field.focus();
+      };
+      active.append(chip);
+    }
+    const count = active.childElementCount;
+    el("reset").textContent = count
+      ? "Reset filters (" + count + ")"
+      : "Reset filters";
+    el("reset").disabled = !count;
+  }
+  for (const [num, slider] of [
+    ["start", "near"],
+    ["end", "far"],
+  ]) {
+    const field = el(num);
+    field.min = min;
+    field.max = max;
+    field.onchange = () => {
+      if (!field.value) field.value = field.defaultValue;
+      field.value = Math.max(min, Math.min(max, +field.value));
+      if (+val("start") > +val("end"))
+        field.value = val(num === "start" ? "end" : "start");
+      explore();
+      save();
+    };
+    el(slider).setAttribute(
+      "aria-label",
+      (num === "start" ? "Minimum" : "Maximum") + " distance in miles",
+    );
+  }
   let sort = 1,
     dir = -1;
   function explore(id) {
@@ -206,20 +267,30 @@ function build(raw, atlas) {
       hi = el("end");
     if (id === "near") lo.value = Math.min(+val(id), +hi.value);
     if (id === "far") hi.value = Math.max(+val(id), +lo.value);
-    el("near").value = lo.value;
-    el("far").value = hi.value;
+    for (const [handle, field] of [
+      [el("near"), lo],
+      [el("far"), hi],
+    ]) {
+      // Keep sub-tenth precision for typed ranges.
+      handle.step = Number.isInteger(+field.value * 10) ? "0.1" : "any";
+      handle.value = field.value || field.defaultValue;
+    }
+    showFilters();
     const pos = (k) => (100 * (+val(k) - min)) / (max - min) + "%";
     document.querySelector(".rail").style.background =
       `linear-gradient(to right,var(--line) ${pos("near")},var(--accent) ${pos("near")} ${pos("far")},var(--line) ${pos("far")})`;
     const u = val("uni"),
       c = val("town");
     const selectedCity = city(raw, c);
-    markers.forEach((p, i) =>
-      p.classList.toggle(
-        "active",
-        u === campuses[i] || selectedCity.some((r) => r.u === campuses[i]),
-      ),
-    );
+    markers.forEach((p, i) => {
+      const selected =
+        u === campuses[i] || selectedCity.some((r) => r.u === campuses[i]);
+      p.classList.toggle("active", selected);
+      p.setAttribute("aria-pressed", String(selected));
+      p.textContent = selected ? "✓" : "";
+    });
+    el("location").textContent =
+      [u, c].filter((x) => x !== "Any").join(" · ") || "All campus areas";
     const places = el("places");
     places.replaceChildren();
     map.selectAll("circle").remove();
@@ -227,7 +298,13 @@ function build(raw, atlas) {
       for (const name of new Set(camp(raw, u).map((r) => r.c))) {
         const b = document.createElement("button");
         b.textContent = name;
-        b.onclick = () => choose(u, name);
+        b.setAttribute("aria-pressed", String(name === c));
+        b.onclick = () => {
+          choose(u, name === c ? "Any" : name);
+          Array.from(places.children)
+            .find((e) => e.textContent === name)
+            ?.focus();
+        };
         b.classList.toggle("active", name === c);
         places.append(b);
         const [x, y] = project(centers.get(name));
@@ -272,8 +349,8 @@ function build(raw, atlas) {
         ? ""
         : '<p class="wide">' +
           (bad
-            ? "Enter both bounds in ascending order."
-            : "No matching sales. Widen your filters or reset.") +
+            ? "Enter both limits for each range. Minimum must be at or below maximum."
+            : "No sales match these filters. Remove a filter above or widen the price or distance range.") +
           "</p>");
     const list = d3
       .rollups(
@@ -288,10 +365,7 @@ function build(raw, atlas) {
       ["City", "Median price", "Sales"]
         .map(
           (x, i) =>
-            "<th><button>" +
-            x +
-            (sort === i ? (dir === 1 ? " ↑" : " ↓") : " ↕") +
-            "</button></th>",
+            `<th scope="col" ${sort === i ? 'aria-sort="' + (dir === 1 ? "ascending" : "descending") + '"' : ""}><button>${x}<svg aria-hidden="true" width="16" height="18" viewBox="0 0 16 18"><path opacity="${sort !== i || dir === 1 ? 1 : 0.18}" d="M3 8L8 2L13 8Z"/><path opacity="${sort !== i || dir === -1 ? 1 : 0.18}" d="M3 10L8 16L13 10Z"/></svg></button></th>`,
         )
         .join("") +
       "</tr></thead><tbody>" +
@@ -302,6 +376,9 @@ function build(raw, atlas) {
         )
         .join("") +
       "</tbody></table>";
+    if (!list.length)
+      el("results").querySelector("tbody").innerHTML =
+        '<tr><td colspan="3">No city results. Check your ranges or clear the active filters.</td></tr>';
     el("results")
       .querySelectorAll("button")
       .forEach(
@@ -310,38 +387,56 @@ function build(raw, atlas) {
             dir = sort === i ? -dir : 1;
             sort = i;
             explore();
+            el("results")
+              .querySelectorAll("button")
+              [i].focus({ preventScroll: true });
           }),
       );
   }
   bind(el("filters"), explore);
   el("reset").onclick = () => {
-    el("filters")
-      .querySelectorAll("input,select")
-      .forEach((e) => {
-        if (e.options) e.selectedIndex = 0;
-        else e.value = e.defaultValue;
-      });
+    for (const [field, initial] of defaults) field.value = initial;
     explore();
     save();
+    el("town").focus({ preventScroll: true });
   };
-  for (const [id, c] of [
-    ["left", cities[0]],
-    ["right", "Madison, WI"],
-  ]) {
-    const box = document.createElement("div");
-    box.className = "card";
-    el("pair").append(box);
-    box.innerHTML = select(id, "City", cities, c) + "<p></p>";
-    bind(box, () => {
-      const a = city(rows, val(id));
-      box.lastChild.innerHTML =
-        "<strong>" +
-        money(med(a)) +
-        "</strong> median · " +
-        fmt(a.length) +
-        " sales";
+  const pair = el("pair");
+  pair.innerHTML = ["left", "right"]
+    .map(
+      (id, i) =>
+        `<div class="card">${select(id, i ? "Second city" : "First city", cities, i ? "Madison, WI" : cities[0])}<div class="metrics"></div></div>`,
+    )
+    .join("");
+  bind(pair, () => {
+    const names = [val("left"), val("right")];
+    const metrics = names.map((name) => {
+      const group = city(rows, name);
+      return [med(group), group.length, days(group)];
     });
-  }
+    const labels = [
+      "Median sale price",
+      "Qualifying sales",
+      "Median days on market",
+    ];
+    pair.querySelectorAll(".metrics").forEach((box, i) => {
+      box.innerHTML = metrics[i]
+        .map((v, j) => {
+          const scale = Math.max(...metrics.map((m) => m[j]));
+          return `<div>${labels[j]}<strong>${j === 0 ? money(v) : fmt(v)}</strong><div class="track"><i style="--size:${(100 * v) / scale}%"></i></div></div>`;
+        })
+        .join("");
+    });
+    const delta = metrics[0][0] - metrics[1][0];
+    el("difference").textContent =
+      names[0] === names[1]
+        ? "Choose two different cities to compare markets."
+        : delta
+          ? names[delta > 0 ? 0 : 1] +
+            " has a " +
+            money(Math.abs(delta)) +
+            " higher median sale price."
+          : "Both cities have the same median price.";
+  });
   const months =
     "January February March April May June July August September October November December".split(
       " ",
@@ -349,7 +444,7 @@ function build(raw, atlas) {
   const extreme = (a, unit, low = false) => {
     const v = (low ? d3.min : d3.max)(a, (r) => r[1]);
     return v == null
-      ? "No qualifying sales. Try broader criteria"
+      ? "No qualifying sales. Try fewer bedrooms or a wider valid price range"
       : a
           .filter((r) => r[1] === v)
           .map((r) => r[0])
@@ -672,7 +767,8 @@ function showTip(row, text) {
       ),
     ) + "px";
   tooltip.style.top =
-    (rect.top > tooltip.offsetHeight + 10
+    (rect.top >
+    tooltip.offsetHeight + document.querySelector("header").offsetHeight + 10
       ? rect.top - tooltip.offsetHeight - 6
       : rect.bottom + 6) + "px";
 }

@@ -785,3 +785,143 @@ figcaption span:before {
     flex-basis: 16%;
   }
 }
+
+/* Interactive controls */
+#active {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+#active:not(:empty) {
+  margin-top: 12px;
+}
+#active button,
+#location,
+#difference,
+th[aria-sort] button {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+#active button {
+  border-radius: 20px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+button:disabled {
+  cursor: default;
+  color: var(--sub);
+  background: var(--bg);
+  border-color: var(--line);
+}
+#location,
+#difference {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+#map button {
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-content: center;
+  line-height: 1;
+  color: var(--card);
+}
+#map button.active {
+  box-shadow: 0 0 0 3px var(--ink);
+  background: var(--ink);
+  color: var(--card);
+  scale: 1;
+}
+#map button:focus-visible {
+  outline: 3px solid #ed9539;
+  outline-offset: 4px;
+  z-index: 2;
+}
+#places button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--card);
+}
+#results th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+#results svg {
+  fill: currentColor;
+  flex: none;
+}
+#results tbody tr:hover,
+summary:hover {
+  background: var(--soft);
+}
+#results td:nth-child(2) {
+  font-weight: 650;
+}
+#pair .card {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+}
+.metrics > div {
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 550;
+  margin: 14px 0;
+}
+.metrics strong {
+  font-size: clamp(19px, 2vw, 26px);
+}
+.metrics i {
+  height: 7px;
+  margin-top: 6px;
+}
+#pair .card:first-child i {
+  background: #537b9f;
+}
+:focus-visible,
+.choice:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+input[type="number"]:hover,
+button:not(:disabled):hover {
+  border-color: var(--accent);
+}
+:where(input, select, button, summary) {
+  scroll-margin-top: 120px;
+}
+@media (max-width: 760px) {
+  #map button {
+    width: 15px;
+    height: 15px;
+    font-size: 11px;
+  }
+  .metrics > div {
+    font-size: 12px;
+  }
+  .metrics strong {
+    font-size: clamp(15px, 4vw, 22px);
+  }
+  .metrics > div:before {
+    content: "";
+    display: block;
+  }
+  .metrics > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+    height: 92px;
+    margin: 0;
+  }
+  #results th button {
+    padding: 3px;
+    gap: 1px;
+  }
+  #results td,
+  #results th {
+    padding: 9px 2px;
+  }
+}
