@@ -4,13 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>College Town Housing Market Analysis</title>
-    <link rel="icon" href="data:," />
+    <meta
+      name="description"
+      content="Compare home prices, property taxes, time to contract and campus distance across US college towns."
+    />
+    <link rel="icon" href="assets/mark.svg" />
     <link rel="stylesheet" href="styles.css" />
     <script defer src="assets/d3.min.js"></script>
     <script defer src="assets/topojson-client.min.js"></script>
     <script defer src="sales.js"></script>
   </head>
   <body>
+    <a class="skip" href="#explore">Skip to market filters</a>
     <header>
       <div class="wrap flex">
         <a class="brand flex" href="#"
@@ -32,18 +37,25 @@
           ><a href="#analysis">Analysis</a><a href="#insights">Insights</a
           ><a href="#methods">Data &amp; Methods</a>
         </nav>
-        <button id="theme" aria-label="Toggle dark mode">☾</button>
+        <button id="theme" aria-pressed="false" aria-label="Toggle dark mode">
+          ☾
+        </button>
       </div>
     </header>
     <div class="hero">
       <div class="wrap">
         <small>BDI 475 &nbsp; / &nbsp; REAL ESTATE ANALYTICS</small>
         <h1>College Town<br />Housing Market Analysis</h1>
-        <p id="intro" role="status">Loading home sale data…</p>
+        <p id="intro" role="status">
+          Loading home sales and campus boundaries…
+        </p>
+        <progress id="loading" aria-label="Loading market data"></progress
+        ><button id="retry" hidden>Retry loading</button>
+        <noscript>Enable JavaScript to explore sales and charts.</noscript>
       </div>
     </div>
     <main class="wrap" hidden>
-      <section id="explore">
+      <section id="explore" tabindex="-1">
         <div class="flex">
           <h2>Explore the market</h2>
           <button id="reset">↺ &nbsp; Reset filters</button>
@@ -74,14 +86,18 @@
       </section>
       <section id="compare">
         <h2>Compare cities</h2>
-        <p>All valid sales, independent of Explore filters.</p>
+        <p>
+          All valid sales. Each pair of bars uses the same scale. Explore
+          filters apply only to the market explorer.
+        </p>
         <div class="grid" id="pair"></div>
         <p id="difference" role="status"></p>
       </section>
       <section id="analysis">
         <h2>Market analysis</h2>
         <p>
-          Q1–Q6 cover the full markets. Q7–Q10 each have their own controls.
+          Q1–Q6 show fixed results. Q7–Q10 each have their own controls. Hover,
+          tap or focus a chart and use the arrow keys for details.
         </p>
         <div class="flex" id="jump"></div>
         <div id="questions"></div>
@@ -89,50 +105,93 @@
       <section id="insights">
         <h2>Insights</h2>
         <article class="card" id="story"></article>
-      </section>
-      <section id="methods">
-        <h2>Data and Methods</h2>
-        <article class="card">
+        <article class="card" id="reflection">
+          <h3><em>P2</em> Coding-agent reflection</h3>
           <p>
-            Each listing_id represents one sale. Shared addresses stay separate
-            because they may represent different units or repeat sales. City
-            includes state. Campus area follows university, assigned by
-            straight-line distance to a landmark. Map pins average city
-            coordinates weighted by sales. City locations average listing
-            coordinates. Nearby cities share a campus selector.
-          </p>
-          <p>
-            Prices include both $10,000 and $5,000,000. Q2 and the first Q3
-            ranking include every price. Q9 counts all dated sales. Years and
-            months use sale_date. Coverage starts and ends in March of the first
-            and last years, so both are partial. All filter bounds are
-            inclusive.
-          </p>
-          <p>
-            Medians average the middle pair for even counts. Means divide the
-            sum by the count. Rankings use unrounded means, highest first. Q4
-            divides the change in medians by the 2024 median. Q6 divides summed
-            annual tax by summed prices for the same sales, requiring positive
-            tax below 10% of price. Displayed percentages and means are rounded.
-          </p>
-          <p>
-            Missing fields are excluded only where needed. Basement blanks mean
-            unknown. Days on market count calendar days from listing to
-            contract, including same-day contracts. Q5 and Q8 require both
-            dates, including for Q8 counts. Property type, lot size and floor
-            area are unreliable and unused.
-          </p>
-          <p>
-            <a href="data/college_town_home_sales.csv"
-              >College-town home sales dataset</a
-            >, version 1.0 (2026). University of Illinois-Deloitte Foundation
-            Center for Business Emerging Technologies. Public listings collected
-            March 2026, unverified against county records.
-            <a href="docs/data_description_sheet.md">Source notes</a> · Map
-            boundaries from US Atlas / U.S. Census Bureau.
+            <strong>Placeholder for my personal reflection</strong> Add 150–300
+            words about my experience working with the coding agent, a decision
+            I made and how I checked the results.
           </p>
         </article>
       </section>
+      <section id="methods">
+        <h2>Data and Methods</h2>
+        <article class="card methods">
+          <div>
+            <h3>Sales and locations</h3>
+            <p>
+              Each <code>listing_id</code> identifies a sale. Shared addresses
+              stay separate because they can represent different units or repeat
+              sales. Cities include state. Campus areas use the assigned
+              university. Distance is straight-line miles to its landmark.
+            </p>
+            <p>
+              City locations average listing coordinates. Each campus marker
+              averages those locations weighted by sale count. Short lines
+              separate nearby markers from their anchors.
+            </p>
+          </div>
+          <div>
+            <h3>Prices and dates</h3>
+            <p>
+              Prices range from $10,000 to $5,000,000 inclusive. Q2 and the
+              first Q3 ranking include every price. Q9 uses all dated sales,
+              with zero for months without recorded sales. Years and months come
+              from the closing date. <span id="coverage"></span>
+            </p>
+            <p>
+              All filter endpoints are inclusive. Q7 requires an exact bedroom
+              count. Q10 uses a minimum bedroom count and includes sales at the
+              budget limit.
+            </p>
+          </div>
+          <div>
+            <h3>Measures and rankings</h3>
+            <p>
+              The median is the middle value or the average of the middle pair.
+              The mean divides the total by the count. Q2 divides the difference
+              between mean and median by the median. Q3 ranks unrounded means
+              from highest to lowest. Tied values share a rank.
+            </p>
+            <p>
+              Q4 divides the change in medians by the 2024 median. Q6 divides
+              total annual tax by total price for the same sales, requiring tax
+              above zero and below 10% of price. Rounding applies only to
+              displayed values.
+            </p>
+          </div>
+          <div>
+            <h3>Missing and unreliable values</h3>
+            <p>
+              Days on market equal the contract date minus the listing date.
+              Same-day contracts count as zero days. Both dates are required for
+              timing measures and Q8 counts. Explore and Compare count all
+              qualifying sales, even when timing is unavailable.
+            </p>
+            <p>
+              Blanks remain unknown. A dash means there is no qualifying value.
+              Basement blanks are separate from reported absences. Unreliable
+              property types, extreme lots and zero floor areas do not enter the
+              calculations.
+            </p>
+          </div>
+          <div class="wide">
+            <h3>Source and coverage</h3>
+            <p>
+              <a href="data/college_town_home_sales.csv"
+                >College-town home sales dataset</a
+              >, version 1.0 (2026). University of Illinois-Deloitte Foundation
+              Center for Business Emerging Technologies. Public listings
+              collected March 2026, unverified against county records.
+              <a href="docs/data_description_sheet.md">Source notes</a> · Map
+              boundaries from US Atlas / U.S. Census Bureau.
+            </p>
+          </div>
+        </article>
+      </section>
     </main>
+    <footer class="wrap flex">
+      <span>Townscope · BDI 475</span><a href="#">Back to top ↑</a>
+    </footer>
   </body>
 </html>

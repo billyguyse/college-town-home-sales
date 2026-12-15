@@ -121,6 +121,9 @@ function build(raw, atlas) {
     years[0] +
     "–" +
     years.at(-1);
+  const dates = raw.filter((r) => r.y);
+  el("coverage").textContent =
+    `Coverage runs from March ${years[0]} to March ${years.at(-1)}. Both years are partial. ${fmt(raw.length - dates.length)} sales lack a closing date.`;
   document.querySelector("main").hidden = false;
   const all = (id, name, items) => select(id, name, ["Any", ...items]);
   const [min, max] = d3.extent(rows, (r) => r.l);
@@ -497,10 +500,14 @@ function build(raw, atlas) {
     box.className = "card";
     el("questions").append(box);
     box.innerHTML = `<h3><em>Q${i}</em> ${title}</h3><div class="controls grid">${controls}</div><div aria-live="polite"></div>`;
+    box.insertAdjacentHTML(
+      "beforeend",
+      `<div class="question-links flex"><a href="#analysis">All questions ↑</a><a href="${i === 10 ? "#insights" : "#q" + (i + 1)}">${i === 10 ? "Insights" : "Q" + (i + 1)} →</a></div>`,
+    );
     bind(box, () => {
       const [text, plot = ""] = answer();
       const [heading, category, metric, key] = captions[i];
-      const result = box.lastChild;
+      const result = box.querySelector("[aria-live]");
       result.innerHTML = '<p class="answer">' + text + "</p>";
       if (!plot) return;
       result.insertAdjacentHTML(
@@ -512,8 +519,26 @@ function build(raw, atlas) {
         result
           .querySelector("figcaption")
           .insertAdjacentHTML("beforeend", `<span>${key}</span>`);
-      result.querySelectorAll(".row").forEach((row) => {
-        row.tabIndex = 0;
+      const points = result.querySelectorAll(".row");
+      points.forEach((row, index) => {
+        row.tabIndex = index === 0 ? 0 : -1;
+        row.setAttribute("role", "group");
+        row.onkeydown = (e) => {
+          const next = {
+            ArrowDown: index + 1,
+            ArrowRight: index + 1,
+            ArrowUp: index - 1,
+            ArrowLeft: index - 1,
+            Home: 0,
+            End: points.length - 1,
+          }[e.key];
+          if (next == null) return;
+          e.preventDefault();
+          if (!points[next]) return;
+          row.tabIndex = -1;
+          points[next].tabIndex = 0;
+          points[next].focus();
+        };
         const detail = row.querySelector("span:last-child")?.textContent;
         const tip = [
           row.firstChild.textContent,
@@ -696,6 +721,8 @@ function build(raw, atlas) {
       input("budget", "Max price ($)", 400000) +
       select("least", "Minimum bedrooms", beds, 3),
     () => {
+      if (!val("budget"))
+        return ["Enter a maximum budget to see distance and qualifying sales."];
       const a = camp(rows, val("area")).filter(
         (r) => r.p <= +val("budget") && r.b >= +val("least") && r.l != null,
       );
@@ -718,9 +745,10 @@ function build(raw, atlas) {
       ];
     },
   );
-  el("story").innerHTML = `<h3>One sale can change a city's rank</h3>
+  el("story").innerHTML =
+    `<h3><em>P1</em> How extreme prices affect city rankings</h3>
  <p>Of ${fmt(raw.length)} recorded sales, ${raw.filter((r) => r.p < 10000).length} fall below $10,000 and ${raw.filter((r) => r.p > 5000000).length} exceed $5 million. Removing these observations lowers the overall mean from ${money(mean(raw))} to ${money(mean(rows))}. The median stays at ${money(med(rows))}. A few extreme prices can move the total by millions while leaving the middle of the distribution untouched.</p>
- <table><tr><th>Athens, GA</th><th>Mean</th><th>Median</th></tr>${[
+ <table><caption>Athens sale prices before and after screening</caption><tr><th>Athens, GA</th><th>Mean</th><th>Median</th></tr>${[
    ["All prices", ath],
    ["Valid prices", city(rows, "Athens, GA")],
  ]
@@ -772,7 +800,23 @@ function showTip(row, text) {
       ? rect.top - tooltip.offsetHeight - 6
       : rect.bottom + 6) + "px";
 }
-window.addEventListener("scroll", hideTip);
+window.addEventListener("scroll", () => {
+  const point = document.activeElement;
+  if (
+    point?.matches(".row:focus-visible, #map button:focus-visible") &&
+    !tooltip.hidden
+  ) {
+    const rect = point.getBoundingClientRect();
+    if (
+      rect.top > document.querySelector("header").offsetHeight &&
+      rect.bottom < innerHeight
+    ) {
+      showTip(point, tooltip.textContent);
+      return;
+    }
+  }
+  hideTip();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") hideTip();
 });
@@ -783,21 +827,40 @@ function markSection() {
     Array.from(nav)
       .filter((a) => el(a.hash.slice(1)).getBoundingClientRect().top <= 130)
       .pop() || nav[0];
-  nav.forEach((a) => a.classList.toggle("current", a === active));
+  nav.forEach((a) => {
+    a.classList.toggle("current", a === active);
+    if (a === active) a.setAttribute("aria-current", "location");
+    else a.removeAttribute("aria-current");
+  });
 }
 window.addEventListener("scroll", markSection);
 el("theme").onclick = () => {
   const dark = document.body.classList.toggle("dark");
+  el("theme").setAttribute("aria-pressed", String(dark));
   el("theme").textContent = dark ? "☀" : "☾";
-  localStorage.dark = dark;
+  try {
+    localStorage.dark = dark;
+  } catch {
+    /* Storage can be disabled. */
+  }
 };
-if (localStorage.dark === "true") el("theme").click();
+try {
+  if (localStorage.dark === "true") el("theme").click();
+} catch {
+  /* Keep the default theme. */
+}
+el("retry").onclick = () => location.reload();
 Promise.all([
   d3.text("data/college_town_home_sales.csv"),
   d3.json("assets/states-10m.json"),
 ])
   .then(([csv, atlas]) => build(parse(csv), atlas))
   .catch((e) => {
-    el("intro").textContent = "Unable to load sales. Refresh to retry.";
+    el("intro").textContent =
+      "Sales or map data could not load. Check your connection and retry.";
+    el("retry").hidden = false;
     console.error(e);
+  })
+  .finally(() => {
+    el("loading").hidden = true;
   });
