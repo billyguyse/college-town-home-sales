@@ -1,4 +1,5 @@
 """Serve the static project and cross-check the rendered analyses against SQLite."""
+from calendar import month_name
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,6 +24,117 @@ def values(field, condition='1', *params):
 
 def money(x):
     return f'${x:,.0f}' if int(x) == x else f'${x:,.2f}'
+
+
+def check_interactions(page):
+    def fixed():
+        return [page.inner_html(f'#q{i}') for i in range(1, 7)]
+
+    baseline = fixed()
+    for choice, predicate in [('Any', '1'), ('Yes', 'has_basement=1'),
+                              ('No', 'has_basement=0'), ('Unknown', 'has_basement is null')]:
+        page.select_option('#feature', choice)
+        prices = values('sale_price', valid+' and '+predicate)
+        stats = page.locator('#stats strong').all_inner_texts()
+        assert stats[:2] == [money(median(prices)), f'{len(prices):,}']
+        print(choice, stats[:2])
+        assert fixed() == baseline
+
+    page.click('#reset')
+    page.fill('#start', '1.25')
+    page.fill('#end', '8.5')
+    assert page.input_value('#near') == '1.25'
+    assert page.input_value('#far') == '8.5'
+    page.fill('#start', '1.2')
+    page.press('#near', 'ArrowRight')
+    page.press('#far', 'ArrowLeft')
+    assert page.input_value('#start') == '1.3' and page.input_value('#end') == '8.4'
+    pin = page.locator('#map button').first
+    pin.focus()
+    assert 'Purdue University' in page.inner_text('#chart-tip')
+    pin.press('Enter')
+    assert pin.get_attribute('aria-pressed') == 'true'
+    page.click('#places button')
+    for key, selection in [('year', '2024'), ('bed', '2'), ('feature', 'No'),
+                           ('left', 'Davis, CA'), ('right', 'Urbana, IL')]:
+        page.select_option('#'+key, selection)
+    page.fill('#low', '125000')
+    page.fill('#high', '475000')
+    assert '$659,100' in page.inner_text('#difference')
+    assert fixed() == baseline
+
+    cases = [
+        (2, 100000, 250000, 'Madison, WI', 2024, 'University of Michigan', 500000, 2),
+        (4, 300000, 450000, 'Davis, CA', 2023, 'University of Florida', 350000, 4),
+        (5, 500000, 900000, 'Champaign, IL', 2026, 'University of Georgia', 800000, 5)
+    ]
+    cities = set(values(place))
+    for beds, low, high, town, year, campus, budget, least in cases:
+        for k, v in [('exact', beds), ('market', town), ('period', year),
+                     ('area', campus), ('least', least)]:
+            page.select_option('#'+k, str(v))
+        for k, v in [('floor', low), ('ceiling', high), ('budget', budget)]:
+            page.fill('#'+k, str(v))
+        for q, field, clause, args, render in [
+            (7, 'sale_price', 'beds=?', (beds,), money),
+            (8, days, 'sale_price between ? and ?', (low, high), lambda x: f'{x:g} days')
+        ]:
+            actual = page.locator(f'#q{q} .row').evaluate_all(
+                'rows=>Object.fromEntries(rows.map(r=>[r.firstChild.textContent,[r.querySelector("b").textContent,r.lastChild.textContent]]))')
+            medians = {}
+            for name in cities:
+                group = values(field, f'{valid} and {place}=? and {clause}', name, *args)
+                expected = '—'
+                if group:
+                    medians[name] = median(group)
+                    expected = render(medians[name])
+                assert actual[name] == [expected, f'{len(group):,} sales']
+            best = min(medians.values())
+            winners = {name for name in medians if medians[name] == best}
+            assert set(page.locator(f'#q{q} .leader span:first-child').all_inner_texts()) == winners
+            answer = page.inner_text(f'#q{q} .answer')
+            assert render(best) in answer and all(name in answer for name in winners)
+            print(q, answer)
+        counts = [values('count(*)', place+'=? and sale_date like ?', town, f'{year}-{m:02}-%')[0]
+                  for m in range(1, 13)]
+        assert page.locator('#q9 b').all_inner_texts() == [str(n) for n in counts]
+        answer = page.inner_text('#q9 .answer')
+        assert all(month_name[m] in answer for m, n in enumerate(counts, 1) if n == max(counts))
+        assert f'{max(counts)} sales' in answer
+        distances = values('miles_to_campus', valid+' and university=? and sale_price<=? and beds>=?',
+                           campus, budget, least)
+        assert f'{median(distances):g} miles across {len(distances):,}' in page.inner_text('#q10 .answer')
+        assert [sum(i <= d < i+1 for d in distances) for i in range(16)] == [
+            int(n.replace(',', '')) for n in page.locator('#q10 b').all_inner_texts()]
+        print(answer, page.inner_text('#q10 .answer'))
+        assert fixed() == baseline
+
+    def state(tab):
+        return tab.evaluate('Array.from(document.querySelectorAll("input,select"),e=>[e.id,e.value])')
+    copy = page.context.browser.new_page()
+    copy.goto(page.url)
+    copy.wait_for_selector('#q10')
+    assert state(page) == state(copy)
+    for selector in ['#stats', '#pair', '#location', '#active', '#questions']:
+        assert page.inner_text(selector) == copy.inner_text(selector)
+    copy.close()
+    page.click('#active button')
+    assert page.input_value('#town') == 'Any'
+    page.click('#reset')
+    assert page.is_disabled('#reset') and '35,371' in page.inner_text('#stats')
+    assert fixed() == baseline
+    page.click('summary')
+    for i in range(3):
+        button = page.locator('#results th button').nth(i)
+        for direction in ('ascending', 'descending'):
+            button.press('Enter')
+            assert page.locator('#results th').nth(i).get_attribute('aria-sort') == direction
+            assert button.evaluate('b=>document.activeElement===b')
+            column = page.locator(f'#results td:nth-child({i+1})').all_inner_texts()
+            if i:
+                column = [float(x.strip('$').replace(',', '')) for x in column]
+            assert column == sorted(column, reverse=direction == 'descending')
+    assert fixed() == baseline
 
 
 def check(page):
@@ -115,6 +227,9 @@ if __name__ == '__main__':
             tab = browser.new_page()
             tab.goto(f'http://127.0.0.1:{server.server_port}')
             check(tab)
+            tab.goto(tab.url.split('?')[0])
+            tab.wait_for_selector('#q10')
+            check_interactions(tab)
             browser.close()
         server.shutdown()
     print('All checks passed')

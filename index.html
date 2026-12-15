@@ -48,6 +48,7 @@
           <h2>Explore the market</h2>
           <button id="reset">↺ &nbsp; Reset filters</button>
         </div>
+        <div id="active" aria-label="Active filters"></div>
         <div class="layout">
           <aside class="card">
             <h3>Market filters</h3>
@@ -57,8 +58,11 @@
             <div id="stats" class="grid" aria-live="polite"></div>
             <div class="card map">
               <h3>Campus locations</h3>
-              <p>Choose a marker to filter by campus area.</p>
-              <div id="map"></div>
+              <p>
+                Select a campus to see its cities. Select it again to clear.
+              </p>
+              <div id="location" role="status"></div>
+              <div id="map" role="group" aria-label="Campus locations"></div>
               <div id="places" class="flex"></div>
             </div>
           </div>
@@ -72,6 +76,7 @@
         <h2>Compare cities</h2>
         <p>All valid sales, independent of Explore filters.</p>
         <div class="grid" id="pair"></div>
+        <p id="difference" role="status"></p>
       </section>
       <section id="analysis">
         <h2>Market analysis</h2>
