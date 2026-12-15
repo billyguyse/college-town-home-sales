@@ -141,7 +141,12 @@ def check_polish(page):
     assert page.title() == 'College Town Housing Market Analysis'
     words = ' '.join(page.locator('#story p').all_inner_texts()).split()
     assert 150 <= len(words) <= 300
-    assert 'Placeholder' in page.inner_text('#reflection')
+    assert page.text_content('#reflection h3') == 'P2: Working with a Coding Agent'
+    reflection = page.locator('#reflection p').all_inner_texts()
+    assert len(reflection) == 3
+    count = len(' '.join(reflection).split())
+    assert 150 <= count <= 300
+    print(f'P1 {len(words)} words, P2 {count} words')
     for condition in ['1', valid]:
         prices = values('sale_price', condition)
         athens = values('sale_price', condition+" and city='Athens'")
