@@ -1,11 +1,3 @@
-const minimumPrice = 10_000;
-const priceFormat = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
-const countFormat = new Intl.NumberFormat("en-US");
-
 function* csvRows(csv) {
   // Consume one field and its delimiter at a time, including quoted commas,
   // escaped quotes, and line breaks inside quoted fields.
@@ -14,7 +6,9 @@ function* csvRows(csv) {
   while (fieldPattern.lastIndex < csv.length) {
     const field = fieldPattern.exec(csv);
     if (!field) throw new Error("Invalid CSV field");
-    row.push(field[1] === undefined ? field[2] : field[1].replaceAll('""', '"'));
+    row.push(
+      field[1] === undefined ? field[2] : field[1].replaceAll('""', '"'),
+    );
     if (field[3] !== ",") {
       yield row;
       row = [];
@@ -25,72 +19,589 @@ function* csvRows(csv) {
   }
 }
 
-function summarizeSales(csv) {
-  const rows = csvRows(csv.replace(/^\uFEFF/, ""));
-  const { value: header } = rows.next();
-  const columns = ["city", "state", "sale_price"].map(name => header?.indexOf(name) ?? -1);
-  if (columns.includes(-1)) throw new Error("Missing CSV columns");
-  const [cityColumn, stateColumn, priceColumn] = columns;
-
-  const cities = new Map();
-  for (const row of rows) {
-    const price = Number(row[priceColumn]);
-    if (!Number.isFinite(price) || price < minimumPrice) continue;
-
-    const city = row[cityColumn];
-    const state = row[stateColumn];
-    const key = `${city}, ${state}`;
-    if (!cities.has(key)) cities.set(key, { city, state, prices: [] });
-    cities.get(key).prices.push(price);
-  }
-
-  return Array.from(cities.values(), ({ city, state, prices }) => {
-    prices.sort((a, b) => a - b);
-    const middle = Math.floor(prices.length / 2);
-    const median = prices.length % 2
-      ? prices[middle]
-      : (prices[middle - 1] + prices[middle]) / 2;
-    return { city, state, median, count: prices.length };
-  }).sort((a, b) => b.median - a.median
-    || a.city.localeCompare(b.city) || a.state.localeCompare(b.state));
+const el = (id) => document.getElementById(id),
+  val = (id) => el(id).value;
+const fmt = d3.format(",.2~f"),
+  money = (x) =>
+    x == null
+      ? "—"
+      : "$" + (Number.isInteger(x) ? fmt(x) : d3.format(",.2f")(x)),
+  pct = (x) => x.toFixed(3) + "%";
+const price = (r) => r.p,
+  med = (a) => d3.median(a, price),
+  mean = (a) => d3.mean(a, price),
+  days = (a) => d3.median(a, (r) => r.d);
+const valid = (r) => r.p >= 10000 && r.p <= 5000000;
+function parse(csv) {
+  const it = csvRows(csv.replace(/^\uFEFF/, "")),
+    keys = it.next().value;
+  return Array.from(it, (row) => {
+    const r = Object.fromEntries(keys.map((k, i) => [k, row[i]]));
+    const number = (x) => (x === "" ? null : Number(x));
+    return {
+      id: r.listing_id,
+      c: r.city + ", " + r.state,
+      u: r.university,
+      y: r.sale_date.slice(0, 4),
+      m: r.sale_date.slice(5, 7),
+      p: number(r.sale_price),
+      b: number(r.beds),
+      f: { "": "Unknown", 1: "Yes", 0: "No" }[r.has_basement],
+      t: number(r.tax_annual_amount),
+      l: number(r.miles_to_campus),
+      lat: number(r.latitude),
+      lon: number(r.longitude),
+      d:
+        r.list_date && r.contract_date
+          ? (Date.parse(r.contract_date) - Date.parse(r.list_date)) / 86400000
+          : null,
+    };
+  });
 }
-
-function renderSales(cities) {
-  const body = document.getElementById("city-rows");
-  for (const { city, state, median, count } of cities) {
-    const row = body.insertRow();
-    const place = document.createElement("th");
-    place.scope = "row";
-    place.textContent = `${city}, ${state}`;
-    row.append(place);
-    const priceCell = row.insertCell();
-    priceCell.className = "median";
-    priceCell.textContent = priceFormat.format(median);
-    row.insertCell().textContent = countFormat.format(count);
-  }
-  document.getElementById("city-count").textContent = countFormat.format(cities.length);
-  const total = cities.reduce((sum, { count }) => sum + count, 0);
-  document.getElementById("sale-count").textContent = countFormat.format(total);
-  document.getElementById("summary").hidden = false;
-  document.getElementById("ranking").hidden = false;
+const params = new URLSearchParams(location.search);
+const select = (id, label, items, def = items[0]) =>
+  "<label>" +
+  label +
+  '<select id="' +
+  id +
+  '">' +
+  items
+    .map(
+      (x) => "<option " + (x === def ? "selected" : "") + ">" + x + "</option>",
+    )
+    .join("") +
+  "</select></label>";
+const input = (id, label, v) =>
+  "<label>" +
+  label +
+  '<input type="number" step="any" id="' +
+  id +
+  '" value="' +
+  v +
+  '"></label>';
+function save() {
+  document
+    .querySelectorAll("select,input[type=number]")
+    .forEach((e) => params.set(e.id, e.value));
+  history.replaceState(null, "", "?" + params + location.hash);
 }
-
-async function loadSales() {
-  const status = document.getElementById("status");
-  try {
-    const response = await fetch("data/college_town_home_sales.csv");
-    if (!response.ok) throw new Error(`CSV request failed (${response.status})`);
-    const cities = summarizeSales(await response.text());
-    if (!cities.length) {
-      status.textContent = "No home sales qualified for the rankings.";
-      return;
+function bind(node, render) {
+  node.querySelectorAll("input,select").forEach((e) => {
+    if (params.has(e.id) && e.type !== "range") {
+      const before = e.value;
+      e.value = params.get(e.id);
+      if (e.selectedIndex === -1) e.value = before;
     }
-    renderSales(cities);
-    status.hidden = true;
-  } catch (error) {
-    status.textContent = "Home sale data could not be loaded. Refresh the page to try again.";
-    console.error(error);
-  }
+    e.oninput = () => {
+      render(e.id);
+      save();
+    };
+  });
+  render();
 }
-
-loadSales();
+function build(raw, atlas) {
+  const rows = raw.filter(valid);
+  const unique = (k) =>
+    Array.from(
+      new Set(raw.map((r) => r[k]).filter((x) => x != null && x !== "")),
+    ).sort(k === "b" ? d3.ascending : undefined);
+  const cities = unique("c"),
+    campuses = unique("u"),
+    beds = unique("b"),
+    years = unique("y");
+  const city = (a, c) => a.filter((r) => r.c === c),
+    camp = (a, u) => a.filter((r) => r.u === u);
+  el("intro").textContent =
+    fmt(raw.length) +
+    " sales   •   " +
+    cities.length +
+    " cities   •   " +
+    campuses.length +
+    " campuses   •   " +
+    years[0] +
+    "–" +
+    years.at(-1);
+  document.querySelector("main").hidden = false;
+  const all = (id, name, items) => select(id, name, ["Any", ...items]);
+  const [min, max] = d3.extent(rows, (r) => r.l);
+  const handle = (id, v) =>
+    `<input aria-label="${id} distance" id="${id}" type="range" min="${min}" max="${max}" value="${v}" step="0.1">`;
+  el("filters").innerHTML =
+    all("town", "City", cities) +
+    all("year", "Sale year", years) +
+    all("bed", "Bedrooms", beds) +
+    all("feature", "Basement", ["Yes", "No", "Unknown"]) +
+    input("low", "Min price ($)", 10000) +
+    input("high", "Max price ($)", 5000000) +
+    '<div class="wide">Distance to campus (mi)<div class="rail">' +
+    handle("near", min) +
+    handle("far", max) +
+    "</div></div>" +
+    input("start", "Min miles", min) +
+    input("end", "Max miles", max) +
+    '<div class="wide">' +
+    all("uni", "Campus area", campuses) +
+    "</div>";
+  const states = topojson.feature(atlas, atlas.objects.states);
+  states.features = states.features.filter(
+    (s) => +s.id < 60 && ![2, 15].includes(+s.id),
+  );
+  const project = d3.geoAlbersUsa().fitExtent(
+    [
+      [10, 10],
+      [790, 445],
+    ],
+    states,
+  );
+  const map = d3.select("#map").append("svg").attr("viewBox", "0 0 800 455");
+  map
+    .selectAll("path")
+    .data(states.features)
+    .join("path")
+    .attr("d", d3.geoPath(project));
+  const coords = (a) => [d3.mean(a, (r) => r.lon), d3.mean(a, (r) => r.lat)];
+  const centers = new Map(cities.map((c) => [c, coords(city(raw, c))]));
+  function choose(u, c = "Any") {
+    el("uni").value = u;
+    el("town").value = c;
+    explore();
+    save();
+  }
+  const markers = campuses.map((u) => {
+    const a = camp(raw, u),
+      [x, y] = project(
+        [0, 1].map((i) => d3.mean(a, (r) => centers.get(r.c)[i])),
+      );
+    const pin = document.createElement("button");
+    pin.title = u;
+    pin.setAttribute("aria-label", u);
+    // Offset nearby controls while preserving their geographic anchors.
+    const dx =
+      u === "Purdue University"
+        ? 16
+        : u === "University of Illinois Urbana-Champaign"
+          ? -16
+          : 0;
+    if (dx)
+      map
+        .append("line")
+        .attr("x1", x)
+        .attr("x2", x + dx)
+        .attr("y1", y)
+        .attr("y2", y)
+        .attr("stroke", "var(--ink)")
+        .attr("stroke-width", 3);
+    pin.style.left = (x + dx) / 8 + "%";
+    pin.style.top = y / 4.55 + "%";
+    pin.onclick = () => choose(val("uni") === u ? "Any" : u);
+    el("map").append(pin);
+    return pin;
+  });
+  let sort = 1,
+    dir = -1;
+  function explore(id) {
+    if (id === "town") el("uni").value = "Any";
+    if (id === "uni") el("town").value = "Any";
+    const lo = el("start"),
+      hi = el("end");
+    if (id === "near") lo.value = Math.min(+val(id), +hi.value);
+    if (id === "far") hi.value = Math.max(+val(id), +lo.value);
+    el("near").value = lo.value;
+    el("far").value = hi.value;
+    const pos = (k) => (100 * (+val(k) - min)) / (max - min) + "%";
+    document.querySelector(".rail").style.background =
+      `linear-gradient(to right,var(--line) ${pos("near")},var(--accent) ${pos("near")} ${pos("far")},var(--line) ${pos("far")})`;
+    const u = val("uni"),
+      c = val("town");
+    const selectedCity = city(raw, c);
+    markers.forEach((p, i) =>
+      p.classList.toggle(
+        "active",
+        u === campuses[i] || selectedCity.some((r) => r.u === campuses[i]),
+      ),
+    );
+    const places = el("places");
+    places.replaceChildren();
+    map.selectAll("circle").remove();
+    if (u !== "Any")
+      for (const name of new Set(camp(raw, u).map((r) => r.c))) {
+        const b = document.createElement("button");
+        b.textContent = name;
+        b.onclick = () => choose(u, name);
+        b.classList.toggle("active", name === c);
+        places.append(b);
+        const [x, y] = project(centers.get(name));
+        map.append("circle").attr("cx", x).attr("cy", y).attr("r", 16);
+      }
+    const match = (s, x) => s === "Any" || s === String(x);
+    const y = val("year"),
+      bed = val("bed"),
+      f = val("feature"),
+      low = +val("low"),
+      high = +val("high");
+    const bad =
+      ["low", "high", "start", "end"].some((k) => !val(k)) ||
+      low > high ||
+      +lo.value > +hi.value;
+    const a = bad
+      ? []
+      : rows.filter(
+          (r) =>
+            match(u, r.u) &&
+            match(c, r.c) &&
+            match(y, r.y) &&
+            match(bed, r.b) &&
+            match(f, r.f) &&
+            r.p >= low &&
+            r.p <= high &&
+            r.l >= +lo.value &&
+            r.l <= +hi.value,
+        );
+    el("stats").innerHTML =
+      [
+        ["Median sale price", money(med(a))],
+        ["Qualifying sales", fmt(a.length)],
+        ["Median days on market", days(a) ?? "—"],
+      ]
+        .map(
+          ([label, x]) =>
+            '<div class="card">' + label + "<strong>" + x + "</strong></div>",
+        )
+        .join("") +
+      (a.length
+        ? ""
+        : '<p class="wide">' +
+          (bad
+            ? "Enter both bounds in ascending order."
+            : "No matching sales. Widen your filters or reset.") +
+          "</p>");
+    const list = d3
+      .rollups(
+        a,
+        (g) => [med(g), g.length],
+        (r) => r.c,
+      )
+      .map(([k, v]) => [k, ...v])
+      .sort((a, b) => dir * d3.ascending(a[sort], b[sort]));
+    el("results").innerHTML =
+      "<table><thead><tr>" +
+      ["City", "Median price", "Sales"]
+        .map(
+          (x, i) =>
+            "<th><button>" +
+            x +
+            (sort === i ? (dir === 1 ? " ↑" : " ↓") : " ↕") +
+            "</button></th>",
+        )
+        .join("") +
+      "</tr></thead><tbody>" +
+      list
+        .map(
+          ([k, v, n]) =>
+            `<tr><td>${k}</td><td>${money(v)}</td><td>${fmt(n)}</td></tr>`,
+        )
+        .join("") +
+      "</tbody></table>";
+    el("results")
+      .querySelectorAll("button")
+      .forEach(
+        (b, i) =>
+          (b.onclick = () => {
+            dir = sort === i ? -dir : 1;
+            sort = i;
+            explore();
+          }),
+      );
+  }
+  bind(el("filters"), explore);
+  el("reset").onclick = () => {
+    el("filters")
+      .querySelectorAll("input,select")
+      .forEach((e) => {
+        if (e.options) e.selectedIndex = 0;
+        else e.value = e.defaultValue;
+      });
+    explore();
+    save();
+  };
+  for (const [id, c] of [
+    ["left", cities[0]],
+    ["right", "Madison, WI"],
+  ]) {
+    const box = document.createElement("div");
+    box.className = "card";
+    el("pair").append(box);
+    box.innerHTML = select(id, "City", cities, c) + "<p></p>";
+    bind(box, () => {
+      const a = city(rows, val(id));
+      box.lastChild.innerHTML =
+        "<strong>" +
+        money(med(a)) +
+        "</strong> median · " +
+        fmt(a.length) +
+        " sales";
+    });
+  }
+  const months =
+    "January February March April May June July August September October November December".split(
+      " ",
+    );
+  const extreme = (a, unit, low = false) => {
+    const v = (low ? d3.min : d3.max)(a, (r) => r[1]);
+    return v == null
+      ? "No qualifying sales. Try broader criteria"
+      : a
+          .filter((r) => r[1] === v)
+          .map((r) => r[0])
+          .join(" and ") +
+          " (" +
+          unit(v) +
+          ")";
+  };
+  const day = (x) => x + " days",
+    count = (x) => fmt(x) + " sales";
+  function chart(a, unit, type = "bar") {
+    const max = d3.max(a, (r) => (r[1] == null ? 0 : Math.abs(r[1]))) || 1;
+    return (
+      '<div class="' +
+      type +
+      '">' +
+      a
+        .map(
+          ([k, v, n]) =>
+            `<div class="row"><span>${k}</span><div class="track"><i class="${v < 0 ? "negative" : ""}" style="--size:${v == null ? 0 : (100 * Math.abs(v)) / max}%"></i></div><b>${v == null ? "—" : unit(v)}</b>${n == null ? "" : "<span>" + n + "</span>"}</div>`,
+        )
+        .join("") +
+      "</div>"
+    );
+  }
+  const desc = (a) => a.sort((x, y) => y[1] - x[1]);
+  function question(i, title, controls, answer) {
+    el("jump").insertAdjacentHTML("beforeend", `<a href="#q${i}">Q${i}</a>`);
+    const box = document.createElement("article");
+    box.id = "q" + i;
+    box.className = "card";
+    el("questions").append(box);
+    box.innerHTML = `<h3><em>Q${i}</em> ${title}</h3><div class="controls grid">${controls}</div><div aria-live="polite"></div>`;
+    bind(box, () => {
+      const [text, plot = ""] = answer();
+      box.lastChild.innerHTML = '<p class="answer">' + text + "</p>" + plot;
+    });
+  }
+  const citiesBy = (a, fn) =>
+    cities.map((c) => {
+      const g = city(a, c);
+      return [c, fn(g), count(g.length)];
+    });
+  const q1 = desc(citiesBy(rows, med));
+  question(1, "Which city has the highest median sale price?", "", () => [
+    "Highest median · " + extreme(q1, money),
+    chart(q1, money),
+  ]);
+  const gaps = desc(
+    cities.map((c) => {
+      const a = city(raw, c);
+      return [
+        c,
+        ((mean(a) - med(a)) * 100) / med(a),
+        money(mean(a)) + " mean · " + money(med(a)) + " median",
+      ];
+    }),
+  );
+  const ath = city(raw, gaps[0][0]),
+    peak = d3.max(ath, price),
+    without = ath.filter((r) => r.p !== peak);
+  question(2, "Where is the mean furthest above the median?", "", () => [
+    `Largest gap · ${extreme(gaps, pct)}. Across all prices, the ${money(peak)} sale pulls the mean up to ${money(mean(ath))}. Excluding that one sale brings it to ${money(mean(without))}. The median is ${money(med(ath))}.`,
+    chart(gaps, pct),
+  ]);
+  const rank = (a) => {
+    const list = desc(citiesBy(a, mean));
+    return new Map(
+      list.map(([c, v]) => [c, list.findIndex((r) => r[1] === v) + 1]),
+    );
+  };
+  const before = rank(raw),
+    after = rank(rows);
+  const shifts = Array.from(before, ([c, r]) => [c, r, after.get(c)]);
+  question(
+    3,
+    "How does screening prices change mean price rankings?",
+    "",
+    () => [
+      shifts
+        .filter(([c, r, s]) => r !== s)
+        .map(
+          ([c, r, s]) =>
+            c +
+            " " +
+            (s < r ? "rises " : "falls ") +
+            Math.abs(s - r) +
+            " (" +
+            r +
+            " → " +
+            s +
+            ")",
+        )
+        .join(". ") + ". All other ranks hold.",
+      "<p>All prices → valid prices · #1 is the highest mean</p>" +
+        shifts
+          .map(
+            ([c, r, s]) =>
+              `<div class="row"><span>${c}</span><svg viewBox="0 0 200 20"><line x1="${r * 10}" y1="5" x2="${s * 10}" y2="15" stroke="currentColor" stroke-width="2"/><circle cx="${r * 10}" cy="5" r="4"/><circle cx="${s * 10}" cy="15" r="4" fill="var(--accent)"/></svg><b>#${r} → #${s}</b></div>`,
+          )
+          .join(""),
+    ],
+  );
+  const areas = campuses.map((u) => [u, camp(rows, u)]);
+  const growth = desc(
+    areas.map(([u, a]) => {
+      const [x, y] = ["2024", "2025"].map((y) =>
+        med(a.filter((r) => r.y === y)),
+      );
+      return [u, (100 * (y - x)) / x, money(x) + " → " + money(y)];
+    }),
+  );
+  question(4, "How did campus medians change from 2024 to 2025?", "", () => [
+    "Largest increase · " +
+      extreme(growth, pct) +
+      ". Declines · " +
+      growth
+        .filter((r) => r[1] < 0)
+        .map(([u, v]) => u + " (" + pct(v) + ")")
+        .join(" and ") +
+      ". Bars show magnitude, with declines in orange.",
+    chart(growth, pct),
+  ]);
+  const speed = desc(areas.map(([u, a]) => [u, days(a)]));
+  question(5, "Which campuses go under contract fastest?", "", () => [
+    "Fastest · " +
+      extreme(speed, day, true) +
+      ". Slowest · " +
+      extreme(speed, day),
+    chart(speed, day),
+  ]);
+  const tax = desc(
+    areas.map(([u, a]) => {
+      const b = a.filter((r) => r.t > 0 && r.t < r.p / 10);
+      return [u, (100 * d3.sum(b, (r) => r.t)) / d3.sum(b, price)];
+    }),
+  );
+  question(6, "How much of sale value goes to annual property tax?", "", () => [
+    "Highest burden · " +
+      extreme(tax, pct) +
+      ". Lowest · " +
+      extreme(tax, pct, true),
+    chart(tax, pct),
+  ]);
+  question(
+    7,
+    "Which city is cheapest for a given bedroom count?",
+    select("exact", "Exact bedrooms", beds, 3),
+    () => {
+      const a = citiesBy(
+        rows.filter((r) => r.b === +val("exact")),
+        med,
+      );
+      return ["Lowest median · " + extreme(a, money, true), chart(a, money)];
+    },
+  );
+  question(
+    8,
+    "Where do homes go under contract fastest in this price range?",
+    input("floor", "Min price ($)", 10000) +
+      input("ceiling", "Max price ($)", 5000000),
+    () => {
+      if (!val("floor") || !val("ceiling") || +val("floor") > +val("ceiling"))
+        return ["Enter both bounds with minimum ≤ maximum."];
+      const a = citiesBy(
+        rows.filter(
+          (r) => r.d != null && r.p >= +val("floor") && r.p <= +val("ceiling"),
+        ),
+        days,
+      );
+      return [
+        "Fastest median · " +
+          extreme(a, day, true) +
+          ". Counts require both dates.",
+        chart(a, day),
+      ];
+    },
+  );
+  question(
+    9,
+    "Which month has the most closings?",
+    select("market", "City", cities) + select("period", "Year", years, "2025"),
+    () => {
+      const a = city(raw, val("market")).filter((r) => r.y === val("period"));
+      const totals = months.map((m, i) => [
+        m,
+        a.filter((r) => +r.m === i + 1).length,
+      ]);
+      return [
+        (a.length ? "Busiest · " : "No closings recorded. All months tie · ") +
+          extreme(totals, count) +
+          ". All prices included.",
+        chart(totals, fmt, "columns"),
+      ];
+    },
+  );
+  question(
+    10,
+    "How close to campus can this budget buy?",
+    select("area", "Campus area", campuses, "Purdue University") +
+      input("budget", "Max price ($)", 400000) +
+      select("least", "Minimum bedrooms", beds, 3),
+    () => {
+      const a = camp(rows, val("area")).filter(
+        (r) => r.p <= +val("budget") && r.b >= +val("least") && r.l != null,
+      );
+      if (!a.length)
+        return [
+          "0 qualifying sales. Median unavailable. Raise the budget or reduce bedrooms.",
+        ];
+      const bins = d3
+        .bin()
+        .value((r) => r.l)
+        .domain([0, Math.ceil(max)])
+        .thresholds(d3.range(1, max))(a);
+      return [
+        `Median distance · ${fmt(d3.median(a, (r) => r.l))} miles across ${count(a.length)}. Sales by distance in miles, upper bounds excluded.`,
+        chart(
+          bins.map((b) => [b.x0 + "–" + b.x1, b.length]),
+          fmt,
+          "columns",
+        ),
+      ];
+    },
+  );
+  el("story").innerHTML = `<h3>One sale can change a city's rank</h3>
+ <p>Of ${fmt(raw.length)} recorded sales, ${raw.filter((r) => r.p < 10000).length} fall below $10,000 and ${raw.filter((r) => r.p > 5000000).length} exceed $5 million. Removing these observations lowers the overall mean from ${money(mean(raw))} to ${money(mean(rows))}. The median stays at ${money(med(rows))}. A few extreme prices can move the total by millions while leaving the middle of the distribution untouched.</p>
+ <table><tr><th>Athens, GA</th><th>Mean</th><th>Median</th></tr>${[
+   ["All prices", ath],
+   ["Valid prices", city(rows, "Athens, GA")],
+ ]
+   .map(
+     ([k, a]) =>
+       `<tr><td>${k}</td><td>${money(mean(a))}</td><td>${money(med(a))}</td></tr>`,
+   )
+   .join("")}</table>
+ <p>Athens illustrates why this matters for buyers comparing markets. Its highest recorded sale alone is ${money(peak)}. With every price included, Athens ranks #${before.get(gaps[0][0])} by mean price, ahead of Madison and State College. After screening, Athens slips to #${after.get(gaps[0][0])}, behind both. The unchanged Athens median gives a more stable picture of what a typical buyer paid. The data cannot establish whether the largest sale was a recording error or an unusual transaction.</p>
+ <p>Timing comparisons have a different limitation. Of ${fmt(rows.length)} valid sales, only ${fmt(rows.filter((r) => r.d != null).length)} have both dates needed to measure time on market. Off-market transactions and new construction can lack listing dates. Counting those blanks as immediate contracts would make cities with more missing records look faster. Compare the qualifying counts alongside the medians before drawing conclusions about demand.</p>`;
+  if (location.hash) el(location.hash.slice(1))?.scrollIntoView();
+}
+el("theme").onclick = () => {
+  const dark = document.body.classList.toggle("dark");
+  el("theme").textContent = dark ? "☀" : "☾";
+  localStorage.dark = dark;
+};
+if (localStorage.dark === "true") el("theme").click();
+Promise.all([
+  d3.text("data/college_town_home_sales.csv"),
+  d3.json("assets/states-10m.json"),
+])
+  .then(([csv, atlas]) => build(parse(csv), atlas))
+  .catch((e) => {
+    el("intro").textContent = "Unable to load sales. Refresh to retry.";
+    console.error(e);
+  });

@@ -1,49 +1,133 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Compare median home sale prices and qualifying sales across U.S. college towns.">
-  <title>College Town Home Sales</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css">
-  <script src="sales.js" defer></script>
-</head>
-<body>
-  <header class="hero">
-    <div class="container">
-      <h1>College Town<br>Home Sales</h1>
-      <p>Compare median home sale prices across cities near U.S. university campuses.</p>
-      <dl id="summary" hidden>
-        <div><dt>Cities and towns</dt><dd id="city-count"></dd></div>
-        <div><dt>Qualifying sales</dt><dd id="sale-count"></dd></div>
-      </dl>
-    </div>
-  </header>
-
-  <main class="container">
-    <section aria-labelledby="ranking-heading">
-      <h2 id="ranking-heading">Median sale price by city</h2>
-      <p class="method">Sales below <strong>$10,000</strong> are excluded from both the median and the sale count. Sales of $10,000 or more qualify.</p>
-      <p id="status" role="status">Loading home sale data…</p>
-      <noscript><p>Enable JavaScript to view the city rankings.</p></noscript>
-      <div class="table-card" id="ranking" hidden>
-        <table aria-labelledby="ranking-heading">
-          <thead>
-            <tr>
-              <th scope="col">City</th>
-              <th scope="col" aria-sort="descending">Median price</th>
-              <th scope="col">Qualifying sales</th>
-            </tr>
-          </thead>
-          <tbody id="city-rows"></tbody>
-        </table>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>College Town Housing Market Analysis</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+    <script defer src="assets/d3.min.js"></script>
+    <script defer src="assets/topojson-client.min.js"></script>
+    <script defer src="sales.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap flex">
+        <a class="brand flex" href="#"
+          ><svg
+            width="35"
+            height="35"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="3"
+          >
+            <path
+              d="M2 17L18 4 34 17M7 17V31H29V17M13 27V22M18 27V18M23 27V14"
+            /></svg
+          >Townscope</a
+        >
+        <nav class="flex">
+          <a href="#explore">Explore</a><a href="#compare">Compare</a
+          ><a href="#analysis">Analysis</a><a href="#insights">Insights</a
+          ><a href="#methods">Data &amp; Methods</a>
+        </nav>
+        <button id="theme" aria-label="Toggle dark mode">☾</button>
       </div>
-    </section>
-  </main>
-
-  <footer class="container">
-    <p>Source: <a href="data/college_town_home_sales.csv">College-town home sales dataset</a>, version 1.0. University of Illinois-Deloitte Foundation Center for Business Emerging Technologies. Data collected March 2026.</p>
-  </footer>
-</body>
+    </header>
+    <div class="hero">
+      <div class="wrap">
+        <small>BDI 475 &nbsp; / &nbsp; REAL ESTATE ANALYTICS</small>
+        <h1>College Town<br />Housing Market Analysis</h1>
+        <p id="intro" role="status">Loading home sale data…</p>
+      </div>
+    </div>
+    <main class="wrap" hidden>
+      <section id="explore">
+        <div class="flex">
+          <h2>Explore the market</h2>
+          <button id="reset">↺ &nbsp; Reset filters</button>
+        </div>
+        <div class="layout">
+          <aside class="card">
+            <h3>Market filters</h3>
+            <div id="filters" class="grid"></div>
+          </aside>
+          <div>
+            <div id="stats" class="grid" aria-live="polite"></div>
+            <div class="card map">
+              <h3>Campus locations</h3>
+              <p>Choose a marker to filter by campus area.</p>
+              <div id="map"></div>
+              <div id="places" class="flex"></div>
+            </div>
+          </div>
+        </div>
+        <details class="card">
+          <summary>City results</summary>
+          <div id="results"></div>
+        </details>
+      </section>
+      <section id="compare">
+        <h2>Compare cities</h2>
+        <p>All valid sales, independent of Explore filters.</p>
+        <div class="grid" id="pair"></div>
+      </section>
+      <section id="analysis">
+        <h2>Market analysis</h2>
+        <p>
+          Q1–Q6 cover the full markets. Q7–Q10 each have their own controls.
+        </p>
+        <div class="flex" id="jump"></div>
+        <div id="questions"></div>
+      </section>
+      <section id="insights">
+        <h2>Insights</h2>
+        <article class="card" id="story"></article>
+      </section>
+      <section id="methods">
+        <h2>Data and Methods</h2>
+        <article class="card">
+          <p>
+            Each listing_id represents one sale. Shared addresses stay separate
+            because they may represent different units or repeat sales. City
+            includes state. Campus area follows university, assigned by
+            straight-line distance to a landmark. Map pins average city
+            coordinates weighted by sales. City locations average listing
+            coordinates. Nearby cities share a campus selector.
+          </p>
+          <p>
+            Prices include both $10,000 and $5,000,000. Q2 and the first Q3
+            ranking include every price. Q9 counts all dated sales. Years and
+            months use sale_date. Coverage starts and ends in March of the first
+            and last years, so both are partial. All filter bounds are
+            inclusive.
+          </p>
+          <p>
+            Medians average the middle pair for even counts. Means divide the
+            sum by the count. Rankings use unrounded means, highest first. Q4
+            divides the change in medians by the 2024 median. Q6 divides summed
+            annual tax by summed prices for the same sales, requiring positive
+            tax below 10% of price. Displayed percentages and means are rounded.
+          </p>
+          <p>
+            Missing fields are excluded only where needed. Basement blanks mean
+            unknown. Days on market count calendar days from listing to
+            contract, including same-day contracts. Q5 and Q8 require both
+            dates, including for Q8 counts. Property type, lot size and floor
+            area are unreliable and unused.
+          </p>
+          <p>
+            <a href="data/college_town_home_sales.csv"
+              >College-town home sales dataset</a
+            >, version 1.0 (2026). University of Illinois-Deloitte Foundation
+            Center for Business Emerging Technologies. Public listings collected
+            March 2026, unverified against county records.
+            <a href="docs/data_description_sheet.md">Source notes</a> · Map
+            boundaries from US Atlas / U.S. Census Bureau.
+          </p>
+        </article>
+      </section>
+    </main>
+  </body>
 </html>
